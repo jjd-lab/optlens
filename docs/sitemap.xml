@@ -1,12 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-<url><loc>https://optlens.dev/</loc></url>
-<url><loc>https://optlens.dev/ask/</loc></url>
-<url><loc>https://optlens.dev/examples/</loc></url>
-<url><loc>https://optlens.dev/benchmark/</loc></url>
-<url><loc>https://optlens.dev/guides/</loc></url>
-<url><loc>https://optlens.dev/guides/infeasible-model/</loc></url>
-<url><loc>https://optlens.dev/guides/pyomo-infeasible/</loc></url>
-<url><loc>https://optlens.dev/guides/milp-proof/</loc></url>
-<url><loc>https://optlens.dev/guides/check-a-model/</loc></url>
+<url><loc>https://optlens.dev/</loc><lastmod>2026-12-05</lastmod></url>
+<url><loc>https://optlens.dev/ask/</loc><lastmod>2026-10-24</lastmod></url>
+<url><loc>https://optlens.dev/examples/</loc><lastmod>2026-10-05</lastmod></url>
+<url><loc>https://optlens.dev/benchmark/</loc><lastmod>2026-10-08</lastmod></url>
+<url><loc>https://optlens.dev/guides/</loc><lastmod>2026-12-05</lastmod></url>
+<url><loc>https://optlens.dev/guides/infeasible-model/</loc><lastmod>2026-10-23</lastmod></url>
+<url><loc>https://optlens.dev/guides/pyomo-infeasible/</loc><lastmod>2026-10-28</lastmod></url>
+<url><loc>https://optlens.dev/guides/milp-proof/</loc><lastmod>2026-12-05</lastmod></url>
+<url><loc>https://optlens.dev/guides/check-a-model/</loc><lastmod>2026-12-05</lastmod></url>
 </urlset>
