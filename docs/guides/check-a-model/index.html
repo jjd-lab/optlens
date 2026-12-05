@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>My optimization model solves. Is it right? How to check a model an AI wrote | optlens</title>
+<meta name="description" content="A model that leaves out a rule can still solve with a believable profit. Two checks that catch it: read the plan back against the words, and test each rule. Worked example with code.">
+<link rel="canonical" href="https://optlens.dev/guides/check-a-model/">
+<meta property="og:title" content="My optimization model solves. Is it right? How to check a model an AI wrote | optlens">
+<meta property="og:description" content="A model that leaves out a rule can still solve with a believable profit. Two checks that catch it: read the plan back against the words, and test each rule. Worked example with code.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="https://optlens.dev/guides/check-a-model/">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="../../style.css">
+</head>
+<body>
+<header class="top"><div class="wrap">
+  <a class="brand" href="../../">opt<span>lens</span></a>
+  <nav><a class="hide-sm" href="../../">Home</a><a href="../../ask/">What you can ask</a><a href="../../examples/">Examples</a><a href="../../benchmark/">Benchmark</a><a href="../../guides/">Guides</a><a class="hide-sm" href="https://github.com/jjd-lab/optlens">GitHub</a></nav>
+</div></header>
+<article class="post"><h1 id="my-optimization-model-solves-is-it-right-how-to-check-a-model-an-ai-or-anyone-wrote">My optimization model solves. Is it right? How to check a model an AI (or anyone) wrote</h1>
+<p>An AI assistant turns a page of requirements into a working model in seconds. It solves, and the profit looks
+plausible. That is not a check. A model can leave out a rule and still give a believable number, sometimes the
+expected one: in a 2026 study, comparing optimal values let through 7 of 12 formulations known to be wrong
+(<a href="https://arxiv.org/abs/2608.25220">FLARE, arXiv:2608.25220</a>). This guide shows two checks that catch a missing
+rule, on a model small enough to read.</p>
+<h2 id="the-words">The words</h2>
+<p>A furniture maker plans a normal week:</p>
+<ul>
+<li>The north plant has 400 hours, the south plant 360.</li>
+<li>A chair takes 1 hour, a table 3, a desk 5. They earn $20, $70 and $130.</li>
+<li>The contracts promise 120 chairs, 60 tables and 70 desks. The market takes at most 300 chairs, 120 tables and 100
+  desks. The warehouse holds 400 units.</li>
+<li>Desks are made only in the north plant: the south has no finishing line.</li>
+</ul>
+<h2 id="the-model">The model</h2>
+<p>An assistant wrote this from those words. Read it: nothing looks wrong.</p>
+<pre><code class="language-python">&quot;&quot;&quot;A normal week's furniture plan, written by an AI assistant from a description in words.&quot;&quot;&quot;
+import pyomo.environ as pyo
+
+PRODUCTS = {&quot;chairs&quot;: 1, &quot;tables&quot;: 3, &quot;desks&quot;: 5}         # hours per unit
+PROFIT = {&quot;chairs&quot;: 20, &quot;tables&quot;: 70, &quot;desks&quot;: 130}
+CONTRACT = {&quot;chairs&quot;: 120, &quot;tables&quot;: 60, &quot;desks&quot;: 70}     # units promised to customers this week
+MARKET = {&quot;chairs&quot;: 300, &quot;tables&quot;: 120, &quot;desks&quot;: 100}     # most the market takes
+HOURS = {&quot;north&quot;: 400, &quot;south&quot;: 360}                      # plant hours this week
+STORAGE = 400                                             # units the warehouse holds
+
+m = pyo.ConcreteModel(&quot;furniture_ai&quot;)
+m.make = pyo.Var(PRODUCTS, HOURS, domain=pyo.NonNegativeReals)
+m.profit = pyo.Objective(expr=sum(PROFIT[p] * m.make[p, k] for p in PRODUCTS for k in HOURS), sense=pyo.maximize)
+m.capacity = pyo.Constraint(HOURS, rule=lambda m, k: sum(PRODUCTS[p] * m.make[p, k] for p in PRODUCTS) &lt;= HOURS[k])
+m.contract = pyo.Constraint(PRODUCTS, rule=lambda m, p: sum(m.make[p, k] for k in HOURS) &gt;= CONTRACT[p])
+m.market = pyo.Constraint(PRODUCTS, rule=lambda m, p: sum(m.make[p, k] for k in HOURS) &lt;= MARKET[p])
+m.storage = pyo.Constraint(expr=sum(m.make[p, k] for p in PRODUCTS for k in HOURS) &lt;= STORAGE)
+</code></pre>
+<p>It solves:</p>
+<pre><code class="language-python">import pyomo.environ as pyo
+from furniture_ai import m
+
+pyo.SolverFactory(&quot;appsi_highs&quot;).solve(m)
+print(&quot;profit:&quot;, pyo.value(m.profit))
+for p in [&quot;chairs&quot;, &quot;tables&quot;, &quot;desks&quot;]:
+    print(p, round(m.make[p, &quot;north&quot;].value + m.make[p, &quot;south&quot;].value))
+print(&quot;desks made in the south plant:&quot;, round(m.make[&quot;desks&quot;, &quot;south&quot;].value))
+</code></pre>
+<pre><code class="language-text">profit: 18560.0
+chairs 120
+tables 60
+desks 92
+desks made in the south plant: 72
+</code></pre>
+<p>A profit of 18,560 is believable. But the model has no line for the last sentence, so desks can be made anywhere.</p>
+<h2 id="check-1-read-the-plan-back-against-the-words">Check 1: read the plan back against the words</h2>
+<p>Put the plan next to the description, one sentence at a time. Here the plan makes 92 desks, and the south plant makes
+some of them. The south has no finishing line, so this plan can't be carried out. It couldn't be fixed by moving them
+either: the north plant's 400 hours make at most 80 desks.</p>
+<p>You don't need the right model to see this. You need the plan in the business's own terms and someone who knows the
+business. That is why a plan should always be read, not just its profit.</p>
+<h2 id="check-2-test-each-rule-in-the-description">Check 2: test each rule in the description</h2>
+<p>Take a sentence of the description, add it to the model as its own constraint, and solve again. If the rule was
+already in the model, nothing changes. If the answer moves, the model was missing it.</p>
+<pre><code class="language-python">import pyomo.environ as pyo
+from furniture_ai import m
+
+m.make[&quot;desks&quot;, &quot;south&quot;].fix(0)  # &quot;Desks are made only in the north plant&quot;
+pyo.SolverFactory(&quot;appsi_highs&quot;).solve(m)
+print(&quot;profit:&quot;, pyo.value(m.profit))
+for p in [&quot;chairs&quot;, &quot;tables&quot;, &quot;desks&quot;]:
+    print(p, round(m.make[p, &quot;north&quot;].value + m.make[p, &quot;south&quot;].value))
+print(&quot;desks made in the south plant:&quot;, round(m.make[&quot;desks&quot;, &quot;south&quot;].value))
+</code></pre>
+<pre><code class="language-text">profit: 18400.0
+chairs 120
+tables 80
+desks 80
+desks made in the south plant: 0
+</code></pre>
+<p>The plan moves: 80 desks, all from the north plant, and 20 more tables with the south's spare hours. The profit
+drops by 160, to 18,400. That is the right answer, and only 0.9 % away from the wrong one. No one would have
+caught it from the profit.</p>
+<p>Do this for every sentence you can turn into a constraint, starting with the ones a model can easily leave out:
+which plant can make what, rules that apply only sometimes, and limits on totals.</p>
+<h2 id="the-same-test-with-optlens">The same test with optlens</h2>
+<p><a href="../../">optlens</a> runs the test as a new version of the model and lists only the changes the rule forces:</p>
+<pre><code class="language-python">import optlens as od
+from optlens.session import Session, Version
+
+if __name__ == &quot;__main__&quot;:  # optlens solves in worker processes
+    s = Session({&quot;v0&quot;: Version(od.load(&quot;furniture_ai.py&quot;), None, &quot;as written&quot;)})
+    rule = {&quot;action&quot;: &quot;set_bounds&quot;, &quot;name&quot;: &quot;make[desks,south]&quot;, &quot;upper&quot;: 0}
+    print(s.modify_and_resolve(&quot;v0&quot;, &quot;desks only in the north&quot;, [rule]))
+    print(s.compare_versions(&quot;v0&quot;, &quot;v1&quot;))
+</code></pre>
+<pre><code class="language-text">created v1 from v0 (1 changes): status OPTIMAL
+objective: 18400
+objective change vs v0: -160
+v0: OPTIMAL, objective 18560; v1: OPTIMAL, objective 18400; change -160
+per variable family (total and nonzero count, before -&gt; after; only families that changed):
+  make: total 272 -&gt; 280, nonzero 4 -&gt; 3 of 6
+became binding: 0
+became slack: 1 (contract: 1); e.g. contract[tables]
+variables changed: 2 of 6 (make: 1 up, 1 down)
+make over its last index (north, south), before -&gt; after:
+  tables: 0 60 -&gt; 0 80
+  desks: 80 12 -&gt; 80 0
+</code></pre>
+<p>The first lines give the profit, as before. The last two lines give the plan change, by plant: the desks leave the
+south plant, and 20 more tables fill its hours. (The model as written doesn't care which plant makes what, so the
+south's desks can differ from one solve to the next. Never fewer than 12, though: 92 desks need more hours than the
+north plant has.)</p>
+<h2 id="what-to-check-in-any-model">What to check in any model</h2>
+<ul>
+<li><strong>Read the plan, not just the profit.</strong> Every number in it should be one the business would accept.</li>
+<li><strong>Test each rule.</strong> Add it, solve, and see whether the answer moves.</li>
+<li><strong>Change something that should matter.</strong> Halve a plant's hours or a contract. If the plan doesn't react, the model
+  doesn't contain that rule.</li>
+<li><strong>Check the data too.</strong> A value in the wrong unit can give a plan that looks fine. optlens's <code>suspicious_values</code>
+  flags values that break their group's pattern.</li>
+</ul>
+<p><em>Run with optlens 0.0.3, Pyomo 6.10.1, HiGHS (highspy) 1.15.1 and gurobipy 13.0.3.</em></p><p><a href="../../">&larr; Back to optlens</a></p></article>
+<footer class="bottom"><div class="wrap">
+  <span>optlens is open source (Apache-2.0)</span><a href="https://github.com/jjd-lab/optlens">GitHub</a><a href="mailto:hello@optlens.dev">hello@optlens.dev</a>
+  <a href="../../guides/infeasible-model/">Why a model is infeasible</a><a href="../../guides/pyomo-infeasible/">Pyomo infeasible model</a><a href="../../guides/milp-proof/">A proof of infeasibility (MILP)</a><a href="../../guides/check-a-model/">Is my model right?</a>
+</div></footer>
+</body>
+</html>
