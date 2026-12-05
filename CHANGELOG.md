@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+- `infeasibility_proof` and `optimality_proof` are checked again in exact rational arithmetic on the model's own
+  numbers, with no solver tolerance, and say which check holds ("checked in exact arithmetic", or "in floating point"
+  when only that one does). A solver's weights leave residues of about 1e-17 where coefficients are rounded decimals;
+  they are corrected exactly, as exact LP solvers repair a floating-point certificate. On the benchmark's infeasible
+  models 258 of 262 proofs hold exactly (the other 4 are Netlib's numerically hard infeasible set), and all 8
+  optimality receipts; no proof is slower. In Python: `Certificate.rational`, `OptimalityCertificate.rational`.
+
 ## 0.0.4 (2026-10-24)
 - New tool `optimality_proof` (24 tools), for when the user asks whether a better plan exists or for proof that this
   one is the best: the solver's checked receipt that no plan beats the objective, each binding constraint family shown

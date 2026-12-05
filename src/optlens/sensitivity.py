@@ -165,10 +165,11 @@ def sensitivity(md: ModelData, time_limit: float = 60.0, backend=None, base=None
 class OptimalityCertificate:
     """Why no plan beats the optimum, as a receipt: each binding row's shadow price times the limit it sits at, and
     each variable at a bound its reduced cost times that bound, summed with the objective's constant, give ``bound``:
-    the most a maximum's plan can earn, the least a minimum's can cost. Checked by arithmetic (the duals satisfy
-    c = A'y + d, every priced row and variable sits at the limit it is priced at, and the signs are those of an
-    optimum), so no feasible plan passes it. For a MIP the sum comes from the LP relaxation (``relaxation``), so it
-    also bounds every plan with whole numbers: when it equals the plan's objective (``exact``) it proves the plan
+    the most a maximum's plan can earn, the least a minimum's can cost. Checked in floating point with a tolerance
+    (the duals satisfy c = A'y + d, every priced row and variable sits at the limit it is priced at, and the signs are
+    those of an optimum), so no feasible plan passes it; when ``rational``, the row prices also prove ``bound`` (to
+    1e-9 relative) in exact rational arithmetic on the model's own numbers (diagnose.dual_bound_exact). For a MIP
+    the sum comes from the LP relaxation (``relaxation``), so it also bounds every plan with whole numbers: when it equals the plan's objective (``exact``) it proves the plan
     optimal, else the plan is within ``gap`` of it (20 business MILPs: 7 exact, gaps from 0.19 % up). On the
     hotel week the relaxation's bound is the MILP optimum itself (the integers fixed instead leave nothing to price
     in a model whose every variable is an integer). Each family maps to (rows or variables, total)."""
@@ -180,6 +181,7 @@ class OptimalityCertificate:
     relaxation: bool
     exact: bool
     gap: float | None = None
+    rational: bool = False
 
 
 def optimality_certificate(md: ModelData, time_limit: float = 60.0, backend=None,
@@ -187,7 +189,7 @@ def optimality_certificate(md: ModelData, time_limit: float = 60.0, backend=None
     """The optimum's dual certificate grouped by family (see OptimalityCertificate). None when the model (or, for a
     MIP, the model or its relaxation) is not solved to optimality, has a quadratic objective, or the duals do not
     check out."""
-    from .diagnose import base_name
+    from .diagnose import base_name, dual_bound_exact
 
     if md.quadratic_objective:
         return None
@@ -234,5 +236,8 @@ def optimality_certificate(md: ModelData, time_limit: float = 60.0, backend=None
     value = bound if plan is None else float(plan.obj)
     exact = abs(bound - value) <= 1e-6 * (1.0 + abs(value))
     gap = None if exact else abs(bound - value) / max(1e-9, abs(value))
+    proven = dual_bound_exact(md, np.where(np.abs(y) > tol * scale, y, 0.0))
+    slack = 1e-9 * (1.0 + abs(bound))  # the exact bound must back the stated one, not merely lie near it
+    rational = proven is not None and (float(proven) >= bound - slack if md.minimize else float(proven) <= bound + slack)
     return OptimalityCertificate(bound, value, groups[0], groups[1], float(md.obj_offset), plan is not None, exact,
-                                 gap)
+                                 gap, rational)

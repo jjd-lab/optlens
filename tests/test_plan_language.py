@@ -1,6 +1,8 @@
 """Engine output in a planner's terms: schedules as before -> after patterns, linking rows marked in a relaxation.
 Run from the repo root: python -m unittest tests.test_plan_language"""
 import unittest
+from fractions import Fraction
+from unittest import mock
 
 import numpy as np
 import scipy.sparse as sp
@@ -106,6 +108,7 @@ class PlanLanguage(unittest.TestCase):
         self.assertAlmostEqual(c.need, 650)
         self.assertAlmostEqual(c.have, 550)
         self.assertAlmostEqual(c.forced, 0)
+        self.assertTrue(c.rational)
 
     def test_the_proof_text_weights_each_row(self):
         out = Session({"v0": Version(furniture(), None, "week")}).infeasibility_proof()
@@ -113,6 +116,39 @@ class PlanLanguage(unittest.TestCase):
         self.assertIn("5 x contract[desks] >= 70", out)
         self.assertIn("capacity (2 rows): 550", out)
         self.assertIn("short by 100", out)
+        self.assertIn("checked in exact arithmetic", out)
+
+    def test_the_exact_check_refuses_what_rounding_proves(self):
+        # 3x + 0.3z >= 1 against 3 x (x + 0.1z <= 0.3): in floats 3 x 0.1 is 0.3 and the rows cannot meet, but on the
+        # model's own numbers z keeps a coefficient of 2.8e-17 in the sum, and z = -4e15 meets both when z is free
+        def rows(z_lb):
+            return od.ModelData(name="m", minimize=True, obj=np.zeros(2), obj_offset=0.0,
+                                A=sp.csr_matrix(np.array([[3.0, 0.3], [1.0, 0.1]])), row_lo=np.array([1.0, -od.INF]),
+                                row_hi=np.array([od.INF, 0.3]), col_lb=np.array([0.0, z_lb]),
+                                col_ub=np.array([od.INF, 10.0]), is_int=np.zeros(2, bool), col_names=("x", "z"),
+                                row_names=("need", "cap"))
+        y = np.array([-1.0, 3.0])  # need on its >= side, cap on its <= side, times 3
+        self.assertFalse(od.diagnose.farkas_exact(rows(-od.INF), y))
+        self.assertTrue(od.diagnose.farkas_exact(rows(-10.0), y))  # a bounded z absorbs the residue
+
+    def test_a_solvers_noisy_weights_are_repaired_exactly(self):
+        # the furniture proof's weights as a solver returns them, off by 1e-13: the sum leaves residues on make[...],
+        # which have no upper bound, so only the exact correction of the weights proves it
+        md = furniture()
+        c = od.certificate(md)
+        y = np.zeros(md.num_rows)
+        for k, (name, w, _, required) in enumerate(c.terms):
+            y[md.row_index(name)] = (-w if required else w) * (1 + 1e-13 * (k + 1))
+        w = {int(i): Fraction(float(-y[i])) for i in np.flatnonzero(y)}
+        residues = od.diagnose._combine(md, w)  # r = -A'w on a zero objective: A'w > 0 needs an upper bound
+        self.assertTrue(any(v > 0 and not np.isfinite(md.col_ub[j]) for j, v in residues.items()))
+        self.assertGreater(od.diagnose._bound_for(md, w, {}, Fraction(0), low=True), 0)
+
+    def test_too_large_a_proof_stays_in_floating_point(self):
+        with mock.patch.object(od.diagnose, "EXACT_MAX_TERMS", 3):
+            c = od.certificate(furniture())
+        self.assertFalse(c.rational)
+        self.assertAlmostEqual(c.need, 650)
 
     def test_the_proof_is_a_tool_of_its_own(self):
         # E91-E92: the proof inside compute_iis cost answers their business chain, so it is offered on request only
@@ -135,6 +171,8 @@ class PlanLanguage(unittest.TestCase):
         c = od.optimality_certificate(md)
         self.assertAlmostEqual(c.bound, 15700)
         self.assertTrue(c.exact)
+        self.assertTrue(c.rational)
+        self.assertEqual(od.diagnose.dual_bound_exact(md, np.zeros(md.num_rows)), None)  # no prices: x is unbounded
         self.assertFalse(c.relaxation)
         total = sum(t for _, t in c.rows.values()) + sum(t for _, t in c.bounds.values()) + c.offset
         self.assertAlmostEqual(total, 15700)
@@ -144,6 +182,7 @@ class PlanLanguage(unittest.TestCase):
         out, err = Session({"v0": Version(md, None, "week")}).call("optimality_proof", {})
         self.assertFalse(err)
         self.assertIn("no plan earns more than 15,700, and this plan reaches it", out)
+        self.assertIn("prices, checked in exact arithmetic)", out)
         self.assertIn("capacity (2 rows): 100% (16,900)", out)
         self.assertIn("contract (2 rows): counts against the bound (-1,200)", out)
         self.assertIn("optimality_proof", [t["name"] for t in TOOLS])

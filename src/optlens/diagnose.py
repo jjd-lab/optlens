@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, replace
+from fractions import Fraction
 
 import numpy as np
 import scipy.sparse as sp
@@ -340,12 +341,156 @@ def lp_relaxation_iis(md: ModelData, time_limit: float = 300.0, backend: Backend
     return replace(iis, method=f"lp_relaxation:{iis.method}")
 
 
+EXACT_MAX_TERMS = 200_000  # matrix entries a rational check reads (about a second); past it the check stays in floats
+
+
+def _ends(values: dict[int, Fraction], lo: np.ndarray, hi: np.ndarray, low_side: bool) -> Fraction | None:
+    """The least (``low_side``) or most each weighted term ``v * t`` can be for ``t`` in [lo, hi], summed exactly; None
+    when a term needs an infinite end."""
+    total = Fraction(0)
+    for i, v in values.items():
+        end = lo[i] if (v > 0) == low_side else hi[i]
+        if not np.isfinite(end):
+            return None
+        total += v * Fraction(float(end))
+    return total
+
+
+def _weightings(y: np.ndarray):
+    """Exact weights to try for float multipliers ``y``: rounded to simple fractions (a solver's 0.3333333333 is 1/3,
+    so sums that should cancel do), then the floats' own exact values."""
+    rows = np.flatnonzero(y)
+    for exact in (lambda v: Fraction(v).limit_denominator(10**6), Fraction):
+        w = {int(i): exact(float(y[i])) for i in rows}
+        yield {i: v for i, v in w.items() if v}
+
+
+def _combine(md: ModelData, w: dict[int, Fraction]) -> dict[int, Fraction] | None:
+    """Sum over rows of ``w[i] * row i``, exactly on the model's own coefficients (column -> coefficient); None past
+    EXACT_MAX_TERMS entries."""
+    A = md.A.tocsr()
+    if sum(int(A.indptr[i + 1] - A.indptr[i]) for i in w) > EXACT_MAX_TERMS:
+        return None
+    d: dict[int, Fraction] = {}
+    for i, wi in w.items():
+        for k in range(A.indptr[i], A.indptr[i + 1]):
+            j = int(A.indices[k])
+            d[j] = d.get(j, Fraction(0)) + wi * Fraction(float(A.data[k]))
+    return {j: v for j, v in d.items() if v}
+
+
+REPAIR_MAX_COLS = 300  # residues one exact correction of the weights cancels (an exact elimination over that many)
+
+
+def _solve_exact(eqs: list[dict[int, Fraction]], rhs: list[Fraction]) -> dict[int, Fraction] | None:
+    """One solution of a sparse linear system in exact arithmetic (unknowns without a pivot are 0); None when it is
+    inconsistent."""
+    pivots: list[tuple[int, dict[int, Fraction], Fraction]] = []
+    for e, b in zip(eqs, rhs):
+        e = dict(e)
+        for p, pe, pb in pivots:
+            if p in e:
+                f = e[p] / pe[p]
+                for k, v in pe.items():
+                    if nv := e.get(k, Fraction(0)) - f * v:
+                        e[k] = nv
+                    else:
+                        e.pop(k, None)
+                b -= f * pb
+        if not e:
+            if b:
+                return None
+            continue
+        pivots.append((max(e, key=lambda k: abs(e[k])), e, b))
+    x: dict[int, Fraction] = {}
+    for p, e, b in reversed(pivots):
+        x[p] = (b - sum(v * x.get(k, Fraction(0)) for k, v in e.items() if k != p)) / e[p]
+    return x
+
+
+def _bound_for(md: ModelData, w: dict[int, Fraction], obj: dict[int, Fraction], offset: Fraction,
+               low: bool) -> Fraction | None:
+    """The exact bound weights ``w`` on the rows prove on ``obj x + offset`` over the LP relaxation, or None. A
+    solver's weights leave residues of about 1e-17 in r = obj - A'w where coefficients are rounded decimals (0.2074...
+    for 1/4.82); on a variable unbounded on the side r needs they break the bound, so the weights are corrected to
+    cancel exactly every residue that small on a variable unbounded on either side (as exact LP solvers repair a
+    floating-point certificate), and the corrected bound is computed in full."""
+    A, R = md.A.tocsc(), md.A.tocsr()
+    if sum(int(R.indptr[i + 1] - R.indptr[i]) for i in w) > EXACT_MAX_TERMS:
+        return None
+    size: dict[int, float] = {}  # per column, what its residue's rounding scales with
+    for i, wi in w.items():
+        for k in range(R.indptr[i], R.indptr[i + 1]):
+            j = int(R.indices[k])
+            size[j] = size.get(j, 0.0) + abs(float(wi) * R.data[k])
+    open_side = ~np.isfinite(md.col_lb) | ~np.isfinite(md.col_ub)
+    w0, frozen = w, set()  # rows the correction may not move: it flipped them onto an infinite limit
+    for attempt in range(4):
+        ay = _combine(md, w)
+        if ay is None or len(ay) + len(obj) > EXACT_MAX_TERMS:
+            return None
+        r = dict(obj)
+        for j, v in ay.items():
+            r[j] = r.get(j, Fraction(0)) - v
+        r = {j: v for j, v in r.items() if v}
+        bad = [j for j, v in r.items() if not np.isfinite(md.col_lb[j] if (v > 0) == low else md.col_ub[j])]
+        flipped = [i for i, v in w.items() if not np.isfinite(md.row_lo[i] if (v > 0) == low else md.row_hi[i])]
+        if not bad and not flipped:
+            return offset + _ends(w, md.row_lo, md.row_hi, low_side=low) + _ends(r, md.col_lb, md.col_ub, low_side=low)
+        if attempt == 3:
+            return None
+        if flipped:
+            frozen |= set(flipped)
+            w = w0
+            continue
+        fix = sorted(set(bad) | {j for j, s in size.items()  # those already 0 too: the correction must keep them so
+                                 if open_side[j] and abs(float(r.get(j, 0))) <= 1e-9 * (1.0 + s)})
+        if len(fix) > REPAIR_MAX_COLS:
+            return None
+        eqs = [{int(A.indices[k]): Fraction(float(A.data[k])) for k in range(A.indptr[j], A.indptr[j + 1])
+                if int(A.indices[k]) in w and int(A.indices[k]) not in frozen} for j in fix]
+        delta = _solve_exact(eqs, [r.get(j, Fraction(0)) for j in fix])  # A'delta = r there zeroes them
+        if delta is None:
+            return None
+        w = {i: v for i in w if (v := w[i] + delta.get(i, Fraction(0)))}
+    return None
+
+
+def _exact_bound(md: ModelData, y: np.ndarray, obj: dict[int, Fraction], offset: Fraction,
+                 low: bool) -> Fraction | None:
+    """The tightest exact bound over the weightings of ``y`` (see _bound_for)."""
+    best = None
+    for w in _weightings(y):
+        b = _bound_for(md, w, obj, offset, low)
+        if b is not None and (best is None or (b > best if low else b < best)):
+            best = b
+    return best
+
+
+def farkas_exact(md: ModelData, y: np.ndarray) -> bool:
+    """True when multipliers ``y`` (y > 0 uses row i as a_i x <= row_hi, y < 0 as a_i x >= row_lo) prove the LP
+    relaxation infeasible in exact rational arithmetic on the model's own numbers: as prices on a zero objective they
+    prove every plan's value is above 0, which no plan can be. No tolerance: a residue on an unbounded variable that
+    a corrected weighting cannot cancel fails it."""
+    b = _exact_bound(md, -y, {}, Fraction(0), low=True)
+    return b is not None and b > 0
+
+
+def dual_bound_exact(md: ModelData, y: np.ndarray) -> Fraction | None:
+    """The bound row prices ``y`` prove on every plan of the LP relaxation, in exact rational arithmetic (weak
+    duality): c x = y'(A x) + r x with r = c - A'y recomputed exactly, each term taken at its worst end of the row
+    limits and variable bounds. None when no weighting avoids an infinite limit, or past EXACT_MAX_TERMS entries."""
+    obj = {int(j): Fraction(float(md.obj[j])) for j in np.flatnonzero(md.obj)}
+    return _exact_bound(md, y, obj, Fraction(float(md.obj_offset)), low=md.minimize)
+
+
 @dataclass
 class Certificate:
     """A proof that a model's LP relaxation is infeasible, as one weighted sum of its rows: the ``required`` families
     (rows used on their >= side) ask for at least ``need`` of one combined quantity, the ``limits`` families (<= side)
     allow at most ``have`` of it, and the variable bounds force ``forced`` more of it (0 when every variable sits at
-    a lower bound of 0). ``need + forced > have`` is the contradiction, checked by arithmetic. Each family maps to
+    a lower bound of 0). ``need + forced > have`` is the contradiction, checked in floating point with a relative
+    tolerance, and again in exact rational arithmetic on the model's own numbers when ``rational``. Each family maps to
     (rows, weighted total); weights are scaled so the most common one is 1, so the totals share the rows' unit
     where the rows themselves do. ``bounds`` lists the variable families whose bounds the proof uses; ``terms`` holds
     each row as (name, weight, the bound it is held to, True when it is on the required side), weights positive."""
@@ -357,6 +502,7 @@ class Certificate:
     bounds: list[str]
     rows: int
     terms: list[tuple[str, float, float, bool]]
+    rational: bool = False
 
 
 def certificate(md: ModelData, time_limit: float = 60.0, rows: list[str] | None = None) -> Certificate | None:
@@ -400,7 +546,7 @@ def certificate(md: ModelData, time_limit: float = 60.0, rows: list[str] | None 
         used = np.flatnonzero((d != 0) & (lo_end != 0))
         terms = [(md.row_names[i], abs(float(y[i])), float(hi[i]), bool(y[i] < 0)) for i in np.flatnonzero(y)]
         return Certificate(required, limits, need, have, floor, sorted({base_name(md.col_names[j]) for j in used}),
-                           int(np.count_nonzero(y)), terms)
+                           int(np.count_nonzero(y)), terms, farkas_exact(md, y))
     return None
 
 

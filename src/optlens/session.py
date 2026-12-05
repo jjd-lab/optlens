@@ -312,7 +312,9 @@ def _proof_lines(c, header: str) -> list[str]:
     if abs(c.forced) > 1e-9:
         lines.append(f"  the variable bounds force {g(c.forced)} more ({', '.join(c.bounds)})")
     lines.append(f"short by {g(c.need + c.forced - c.have)}: each row is weighted as shown (weights make "
-                 "the rows' left-hand sides add up to the same quantity), and the sums are checked by arithmetic")
+                 "the rows' left-hand sides add up to the same quantity), and the sums are checked "
+                 + ("in exact arithmetic on the model's own numbers" if c.rational else
+                    "in floating point, to a relative 1e-7 (the exact check did not hold or was too large to run)"))
     return lines
 
 
@@ -1015,11 +1017,12 @@ class Session:
             return f"{float(f'{v:.6g}'):,.10g}"
 
         verb = "earns more than" if not md.minimize else "costs less than"
+        checked = "checked in exact arithmetic" if c.rational else "checked in floating point"
         lines = [f"no plan {verb} {g(c.bound)}"
                  + (f", and this plan reaches it: it is the best ({'the LP relaxation' if c.relaxation else 'the model'}'s "
-                    "prices, checked)" if c.exact else
+                    f"prices, {checked})" if c.exact else
                     f"; this plan's objective is {g(c.plan)}, {c.gap:.2%} from that bound (the LP relaxation's prices, "
-                    "checked; the solver's search, not this sum, shows the plan is the best whole-number one)")]
+                    f"{checked}; the solver's search, not this sum, shows the plan is the best whole-number one)")]
         if c.relaxation:
             lines.append("(a MIP: the sum is the LP relaxation's, so it bounds every plan, with whole numbers or not)")
         # E96: raw dual products ("RepairCapB accounts for 63,595.3 of the bound") were read out to the planner, so
