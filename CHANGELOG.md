@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.0.5 (2026-12-05)
 - `infeasibility_proof` and `optimality_proof` are checked again in exact rational arithmetic on the model's own
   numbers, with no solver tolerance, and say which check holds ("checked in exact arithmetic", or "in floating point"
   when only that one does). A solver's weights leave residues of about 1e-17 where coefficients are rounded decimals;
