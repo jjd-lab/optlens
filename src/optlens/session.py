@@ -234,7 +234,7 @@ TOOLS = [
     },
     {
         "name": "drop_test",
-        "description": "For each constraint family (the ones you pass, or all), drop all its rows and solve: which single family, removed, restores feasibility, and the objective then. One solve per family, in parallel; a quick way to see which families are levers before sizing a change.",
+        "description": "For each constraint family (the ones you pass, or all), drop all its rows and solve: which single family, removed, restores feasibility, and the objective then (on a version that already solves: what each family costs). One solve per family, in parallel; a quick way to see which families are levers before sizing a change.",
         "input_schema": {"type": "object", "properties": {
             "families": {"type": "array", "items": {"type": "string"}},
             "version": {"type": "string", "description": "Model version; default 'v0', the original."}, "solver": {"type": "string", "enum": ["highs", "scip"], "description": "Omit to use the solver chosen for this model (the first result names it); pass one to override or cross-check."}, "time_limit": {"type": "number", "description": "Seconds per solve; default 60."},
@@ -1311,10 +1311,11 @@ class Session:
 
     def drop_test(self, version="v0", families=(), solver=None, time_limit=None) -> str:
         """For each constraint family: drop all its rows and solve. Which single family, removed, restores
-        feasibility, and at what objective."""
+        feasibility, and at what objective; on a version that already solves, the objective without each family and
+        its change."""
         from concurrent.futures import ThreadPoolExecutor
 
-        md = self.get(version).md
+        md, base = self.get(version).md, self.get(version).result
         bk, lim = self._bk(md, solver or self.get(version).solver), self._limit(time_limit, self.time_limit)
         fams = list(dict.fromkeys(families)) or list(dict.fromkeys(base_name(n) for n in md.row_names))
 
@@ -1328,6 +1329,16 @@ class Session:
         for fam, n, r in sorted(results, key=lambda t: (t[2] is None or t[2].x is None, t[0])):
             if r is None:
                 lines.append(f"{fam}: no such family")
+            elif r.x is not None and base is not None and base.x is not None:
+                d = r.obj - base.obj
+                if base.status != "OPTIMAL":  # an incumbent: the difference would include the version's own gap
+                    change = f"the version's own solve stopped at {base.status}, objective {_fmt(base.obj)}"
+                elif abs(d) <= 1e-9 * max(1.0, abs(base.obj)):
+                    change = "no change"
+                else:
+                    change = f"change {d:+.10g}"
+                lines.append(f"{fam} ({n} rows): without it the objective is {_fmt(r.obj)} ({change})"
+                             + ("" if r.status == "OPTIMAL" else f" ({r.status})"))
             elif r.x is not None:
                 lines.append(f"{fam} ({n} rows): dropping it restores feasibility; objective {_fmt(r.obj)}"
                              + ("" if r.status == "OPTIMAL" else f" ({r.status})"))

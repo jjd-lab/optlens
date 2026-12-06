@@ -51,6 +51,14 @@ class TestAgentTools(unittest.TestCase):
         self.assertIn("budget (1 rows): dropping it restores feasibility", out)
         self.assertIn("cap (1 rows): still infeasible without it", out)  # y alone: 3y <= 20 cannot reach 12
 
+    def test_drop_test_on_a_feasible_version_gives_the_change_not_restored_feasibility(self):
+        out, err = self.s.call("modify_and_resolve", {"changes": [{"action": "set_rhs", "name": "target", "lower": 6}]})
+        self.assertFalse(err, out)
+        out = self.s.drop_test("v1")
+        self.assertNotIn("restores feasibility", out)
+        self.assertIn("target (1 rows): without it the objective is 0 (change -6)", out)
+        self.assertIn("cap (1 rows): without it the objective is 6 (no change)", out)
+
     def test_marginal_value_prints_the_change_each_way(self):
         feasible = Session({"v0": Version(model().set_row_bounds("target", lo=6.0), None, "original")})
         out = feasible.marginal_value("target", delta=1)  # minimize x + y with x + y >= 6: the objective is the bound
