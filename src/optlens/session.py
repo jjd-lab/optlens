@@ -29,6 +29,7 @@ from optlens.structure import names_are_meaningful
 
 ROW_LIMIT = 60
 CHANGES_SHOWN = 20  # per-change lines in a modify_and_resolve result; an edit list can run to thousands
+RELAX_SHOWN = 30  # above this many changes, a relaxation is shown by family with its largest changes (M17: 129 lines)
 DOC_CHARS = 30000  # about 7.5k tokens: whole short documents; long ones by section
 TIME_LIMIT = 60.0
 IIS_SOLVE_LIMIT = 60.0   # per solve inside an IIS search (LP: the whole HiGHS IIS)
@@ -351,11 +352,16 @@ def _conflict_rows(md, rows, limit=ROW_LIMIT, per_family=3) -> list[str]:
     """IIS rows with their expressions. A conflict over IIS_SUMMARY_ROWS rows is shown by family, a few example
     rows each: a list of hundreds of rows is unreadable, and large conflicts are real (the ad model's LP
     relaxation needs 451 rows)."""
+    same: dict[int, int] = {}
+
     def line(n):
         i = md.row_index(n)
+        if i in same:
+            return f"{n}: same terms as {md.row_names[same[i]]} with this row's indices, {_sense(md.row_lo[i], md.row_hi[i])}"
         return f"{n}: {md.expression(i)[:300 if len(rows) > IIS_SUMMARY_ROWS else 500]} {_sense(md.row_lo[i], md.row_hi[i])}"
     rows = [n for n in rows if n in md.row_names]
     if len(rows) <= IIS_SUMMARY_ROWS:
+        same = _same_terms(md, [md.row_index(n) for n in rows[:limit]])
         return [line(n) for n in rows[:limit]]
     # Example rows: those breaking their siblings' pattern first (a flipped sense, an odd limit), since a data
     # error hidden among hundreds of conflict rows is the one worth seeing.
@@ -363,11 +369,54 @@ def _conflict_rows(md, rows, limit=ROW_LIMIT, per_family=3) -> list[str]:
     by_fam: dict[str, list[str]] = {}
     for n in sorted(rows, key=lambda n: n not in odd):
         by_fam.setdefault(base_name(n), []).append(n)
+    same = _same_terms(md, [md.row_index(n) for names in by_fam.values() for n in names[:per_family]])
     out = [f"large conflict ({len(rows)} rows), shown by family with example rows"
            + (" (rows breaking their siblings' pattern first)" if odd else "") + ":"]
     for fam, names in sorted(by_fam.items(), key=lambda kv: -len(kv[1])):
         out.append(f"{fam}: {len(names)} rows, e.g.")
         out += ["  " + line(n) for n in names[:per_family]]
+    return out
+
+
+def _index_tokens(name: str) -> list[str] | None:
+    m = re.search(r"[\[(](.*)[\])]$", name)
+    return m.group(1).split(",") if m else None
+
+
+def _row_terms(A, md, i: int, rename: dict[str, str] | None = None) -> list[tuple]:
+    def renamed(var):
+        m = re.match(r"(.*?[\[(])(.*)([\])])$", var)
+        return m.group(1) + ",".join(rename.get(t, t) for t in m.group(2).split(",")) + m.group(3) if m else var
+    span = slice(A.indptr[i], A.indptr[i + 1])
+    return sorted((round(float(v), 12), renamed(md.col_names[j]) if rename else md.col_names[j])
+                  for j, v in zip(A.indices[span], A.data[span]))
+
+
+def _same_terms(md, idx: list[int], refs_per_family: int = 5) -> dict[int, int]:
+    """Rows whose terms are those of an earlier row in idx of the same family once the row's own index is put in
+    its place (truck_capacity[Denver,Seattle,9] against week 8), mapped to that earlier row. Printing such a row's
+    terms again only repeats them, and on wide rows that repetition was most of a long result (M17)."""
+    A = md.A.tocsr()
+    refs: dict[str, list[int]] = {}
+    out: dict[int, int] = {}
+    for i in idx:
+        toks = _index_tokens(md.row_names[i])
+        fam = refs.setdefault(base_name(md.row_names[i]), [])
+        for r in fam[:refs_per_family] if toks else ():
+            rtoks = _index_tokens(md.row_names[r])
+            if rtoks is None or len(rtoks) != len(toks):
+                continue
+            rename = {t: s for t, s in zip(toks, rtoks) if t != s}
+            if any(rename.get(t, s) != s for t, s in zip(toks, rtoks)):  # a token mapped two ways
+                continue
+            # both ways: a reader puts this row's index into the earlier row's terms, and an index value that also
+            # appears elsewhere in a name (y[1,2] in row 2, y[1,1] in row 1) matches one way only
+            if (_row_terms(A, md, i, rename) == _row_terms(A, md, r)
+                    and _row_terms(A, md, r, {s: t for t, s in rename.items()}) == _row_terms(A, md, i)):
+                out[i] = r
+                break
+        else:
+            fam.append(i)
     return out
 
 
@@ -908,17 +957,22 @@ class Session:
         act = md.A @ self.solved(version).x if self.has_solution(version) else None
         rows = []
         for i in idx:
-            line = f"{md.row_names[i]}: {md.expression(i)} {_sense(md.row_lo[i], md.row_hi[i])}"
+            extra = ""
             if act is not None:
                 slack_u = md.row_hi[i] - act[i] if np.isfinite(md.row_hi[i]) else np.inf
                 slack_l = act[i] - md.row_lo[i] if np.isfinite(md.row_lo[i]) else np.inf
                 binding = min(abs(slack_u), abs(slack_l)) <= 1e-6
                 if only_binding and not binding:
                     continue
-                line += f" | activity {_fmt(act[i])}, slack {_fmt(min(slack_u, slack_l))}, binding {binding}"
-            rows.append(line)
+                extra = f" | activity {_fmt(act[i])}, slack {_fmt(min(slack_u, slack_l))}, binding {binding}"
+            rows.append((i, extra))
+        same = _same_terms(md, [i for i, _ in rows[:ROW_LIMIT]])
+        lines = [f"{md.row_names[i]}: same terms as {md.row_names[same[i]]} with this row's indices, {_sense(md.row_lo[i], md.row_hi[i])}{extra}"
+                 if i in same else
+                 f"{md.row_names[i]}: {md.expression(i)[:500]} {_sense(md.row_lo[i], md.row_hi[i])}{extra}"
+                 for i, extra in rows[:ROW_LIMIT]]
         head = f"{len(rows)} constraints match" + (f"; showing first {ROW_LIMIT}" if len(rows) > ROW_LIMIT else "")
-        return "\n".join([head] + [r[:600] for r in rows[:ROW_LIMIT]])
+        return "\n".join([head] + lines)
 
     def query_variables(self, version="v0", family=None, name_contains=None, only_nonzero=False) -> str:
         md = self.get(version).md
@@ -1051,7 +1105,7 @@ class Session:
         return "\n".join(lines)
 
     def feasibility_relaxation(self, version="v0", only_families=None, relax_variable_bounds=False, solver=None,
-                               time_limit=None) -> str:
+                               time_limit=None, all_changes=False) -> str:
         md = self.get(version).md
         only = set(only_families) if only_families else None
         res = od.feas_relax(md, self._bk(md, solver), relax_bounds=relax_variable_bounds, time_limit=self._limit(time_limit, self.time_limit),
@@ -1067,8 +1121,20 @@ class Session:
         tag = lambda r: " [linking row, not a business lever]" if base_name(r["name"]) in linking else ""  # noqa: E731
         changes.sort(key=lambda r: bool(tag(r)))  # business levers first
         lines = [f"status {res.status}; total change {_fmt(res.total_violation)}; {len(changes)} change(s), applied together: a minimal fix; other minimal fixes of the same size may exist (fix_menu lists single-family fixes):"]
-        lines += [f"  {r['name']}: {_bound_label(r)} {_fmt(r['current'])} -> {_fmt(r['new'])} (minimal change {_fmt(r['value'])}){tag(r)}"
-                  for r in changes]
+        line = lambda r: f"  {r['name']}: {_bound_label(r)} {_fmt(r['current'])} -> {_fmt(r['new'])} (minimal change {_fmt(r['value'])}){tag(r)}"  # noqa: E731
+        if all_changes or len(changes) <= RELAX_SHOWN:
+            lines += [line(r) for r in changes]
+        else:
+            by_fam: dict[str, list[dict]] = {}
+            for r in changes:
+                by_fam.setdefault(base_name(r["name"]), []).append(r)
+            lines.append("  shown by family, each with its largest changes; every change: "
+                         "session.feasibility_relaxation(..., all_changes=True) in run_python")
+            for fam, rs in by_fam.items():
+                vals = [r["value"] for r in rs]
+                lines.append(f"  {fam}: {len(rs)} changes, total {_fmt(sum(vals))}, each {_fmt(min(vals))} to "
+                             f"{_fmt(max(vals))}{tag(rs[0])}; largest:")
+                lines += ["  " + line(r) for r in sorted(rs, key=lambda r: -r["value"])[:3]]
         if changes and all(tag(r) for r in changes):
             lines.append("every change is on a linking row: the smallest fix is no business decision; fix_menu or "
                          "attainable_limit show the business levers and their amounts")
