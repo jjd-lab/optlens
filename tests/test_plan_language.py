@@ -154,6 +154,8 @@ class PlanLanguage(unittest.TestCase):
         # E91-E92: the proof inside compute_iis cost answers their business chain, so it is offered on request only
         s = Session({"v0": Version(furniture(), None, "week")})
         self.assertNotIn("require at least", s.compute_iis())
+        # E101-E104: after one IIS, the plugin agent proposed fixes that left a second conflict; the result names the next step
+        self.assertIn("call fix_menu", s.compute_iis().splitlines()[-1])
         out, err = s.call("infeasibility_proof", {})
         self.assertFalse(err)
         self.assertIn("short by 100", out)

@@ -1023,6 +1023,10 @@ class Session:
             for c in iis.col_bounds[:ROW_LIMIT]:
                 j = md.col_index(c)
                 lines.append(f"  {c}: [{_fmt(md.col_lb[j])}, {_fmt(md.col_ub[j])}]")
+        lines.append("next: this is one conflict, and a fix that clears only it can leave another. Before proposing a "
+                     "fix, call fix_menu (which family alone is enough, and the least change across all of them"
+                     + ("; on a MIP this size drop_test is a faster screen" if md.is_mip and md.num_rows > LARGE_MIP_ROWS
+                        else "") + "), and check each fix you propose with try_options.")
         return "\n".join(lines)
 
     def infeasibility_proof(self, version="v0", time_limit=None) -> str:
