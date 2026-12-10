@@ -1571,6 +1571,9 @@ class Session:
             if len(e["changes"]) > 6:
                 lines.append(f"    ... {len(e['changes']) - 6} more")
         lines.append(SAFE_NOTE)
+        lines.append("next: each sufficient fix above is solved. A fix you propose that is not on this menu (a change to "
+                     "a family marked NOT sufficient, a rule rewritten, a mix of families) is untested: check it with "
+                     "try_options first, or leave it out.")
         return "\n".join(lines)
 
     def read_model_document(self, query=None) -> str:

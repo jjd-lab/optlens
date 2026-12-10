@@ -34,6 +34,12 @@ class TestFixMenu(unittest.TestCase):
         self.assertTrue(menu[-1]["sufficient"])
         self.assertAlmostEqual(menu[-1]["total_change"], 4.0, places=6)
 
+    def test_the_session_menu_says_a_fix_off_it_is_untested(self):
+        # E105: after the menu the plugin agent still offered fixes of its own, unsolved, that left a second conflict
+        from optlens.session import Session, Version
+        out = Session({"v0": Version(toy(True), None, "toy")}).fix_menu()
+        self.assertIn("check it with try_options", out.splitlines()[-1])
+
     def test_default_families_come_from_iis(self):
         fams = [e["family"] for e in od.fix_menu(toy(False), od.BACKENDS["highs"])[:-1]]
         self.assertEqual(sorted(fams), ["max_x", "min_x"])
