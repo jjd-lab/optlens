@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.0.6 (2026-12-11)
+- Shorter long results. `query_constraints` and `compute_iis` print a row whose terms repeat an earlier row's as
+  "same terms as <row>" with its own indices and limit; `feasibility_relaxation` shows more than 30 changes by family
+  with the largest ones (`all_changes=True` from `run_python` lists every one); `query_constraints` cuts a wide row's
+  expression but never its limit or activity. On recorded trial calls: 46-93 % shorter, every limit still printed.
+- `compute_iis` ends with the next step: one conflict can hide another, so get candidate fixes from `fix_menu` and
+  check them with `try_options`. `fix_menu` ends the same way and says a fix not on its menu is untested. On an
+  infeasible restaurant model asked five times, every proposed fix was right in 3 of 5 answers (1 of 5 before), and
+  the wrong extras were labelled untested.
+- `drop_test` on a version that already solves gives each family's objective change instead of "restores
+  feasibility".
+- The plugin skill's description names what-if questions about a model's output or a published result, why two
+  variants differ, and what a limit is worth, and says to change and re-solve the model with the tools rather than
+  editing a copy and calling a solver from the shell. With the shell allowed on 28 restaurant-model questions, answers
+  that re-solved outside optlens fell from 6 to 2.
+
 ## 0.0.5 (2026-12-05)
 - `infeasibility_proof` and `optimality_proof` are checked again in exact rational arithmetic on the model's own
   numbers, with no solver tolerance, and say which check holds ("checked in exact arithmetic", or "in floating point"
