@@ -143,10 +143,10 @@ if __name__ == &quot;__main__&quot;:  # optlens solves in worker processes
 </code></pre>
 <pre><code class="language-text">IIS (highs:irreducible): 5 constraints; by family: contract: 3, capacity: 2
 capacity[north]: 1 make[chairs,north] +3 make[tables,north] +5 make[desks,north] &lt;= 400
-capacity[south]: 1 make[chairs,south] +3 make[tables,south] +5 make[desks,south] &lt;= 150
-contract[desks]: 1 make[desks,north] +1 make[desks,south] &gt;= 70
-contract[tables]: 1 make[tables,north] +1 make[tables,south] &gt;= 60
+capacity[south]: same terms as capacity[north] with this row's indices, &lt;= 150
 contract[chairs]: 1 make[chairs,north] +1 make[chairs,south] &gt;= 120
+contract[tables]: same terms as contract[chairs] with this row's indices, &gt;= 60
+contract[desks]: same terms as contract[chairs] with this row's indices, &gt;= 70
 variable bounds in the IIS:
   make[chairs,north]: [0, inf]
   make[chairs,south]: [0, inf]
@@ -154,6 +154,7 @@ variable bounds in the IIS:
   make[tables,south]: [0, inf]
   make[desks,north]: [0, inf]
   make[desks,south]: [0, 0]
+next: this is one conflict, and a fix that clears only it can leave another. Before proposing a fix, call fix_menu (which family alone is enough, and the least change across all of them), and check each fix you propose with try_options.
 contract: sufficient; total change 20 over 1 bounds; best plan with it: objective 13100
     contract[desks]: RHS lower bound (&gt;= side) 70 -&gt; 50 (minimal change 20)
 capacity: sufficient; total change 100 over 1 bounds; best plan with it: objective 15700
@@ -161,6 +162,7 @@ capacity: sufficient; total change 100 over 1 bounds; best plan with it: objecti
 (all families together: unrestricted minimum): sufficient; total change 20 over 1 bounds; best plan with it: objective 13100
     contract[desks]: RHS lower bound (&gt;= side) 70 -&gt; 50 (minimal change 20)
 suggested values are the exact minimum; copy them exactly as printed (a rounded boundary value can land on the infeasible side)
+next: each sufficient fix above is solved. A fix you propose that is not on this menu (a change to a family marked NOT sufficient, a rule rewritten, a mix of families) is untested: check it with try_options first, or leave it out.
 </code></pre>
 <p>Two fixes, each solved: cut the desk contract from 70 to 50 (profit 13,100), or give the south plant 250 hours
 (profit 15,700). Which one is right is a business decision, but now both have a number.</p>
@@ -173,7 +175,7 @@ suggested values are the exact minimum; copy them exactly as printed (a rounded 
 <li><strong>A hard rule that should be soft:</strong> for example, a demand that must be met in full when a shortfall with a penalty
   was meant.</li>
 </ul>
-<p><em>Run with optlens 0.0.5, Pyomo 6.10.1, HiGHS (highspy) 1.15.1 and gurobipy 13.0.3.</em></p><p><a href="../../">&larr; Back to optlens</a></p></article>
+<p><em>Run with optlens 0.0.6, Pyomo 6.10.1, HiGHS (highspy) 1.15.1 and gurobipy 13.0.3.</em></p><p><a href="../../">&larr; Back to optlens</a></p></article>
 <footer class="bottom"><div class="wrap">
   <span>optlens is open source (Apache-2.0)</span><a href="https://github.com/jjd-lab/optlens">GitHub</a><a href="mailto:hello@optlens.dev">hello@optlens.dev</a>
   <a href="../../guides/infeasible-model/">Why a model is infeasible</a><a href="../../guides/pyomo-infeasible/">Pyomo infeasible model</a><a href="../../guides/milp-proof/">A proof of infeasibility (MILP)</a><a href="../../guides/check-a-model/">Is my model right?</a>
